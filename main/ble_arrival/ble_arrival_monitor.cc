@@ -3,6 +3,7 @@
  * @brief 门口迎宾：BLE 扫描 + 到达判定 + 播报
  */
 
+#include "ble_arrival_config.h"
 #include "ble_arrival_monitor.h"
 
 #include <algorithm>

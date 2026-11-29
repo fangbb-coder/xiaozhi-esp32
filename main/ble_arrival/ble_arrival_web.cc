@@ -10,11 +10,12 @@
 #include <cstring>
 #include <string>
 
+#include "ble_arrival_config.h"
 #include "ble_arrival_monitor.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_netif.h"
 #include "esp_wifi.h"
-#include "lwip/ip_addr.h"
 #include "sdkconfig.h"
 
 namespace ble_arrival {
@@ -30,8 +31,11 @@ httpd_handle_t s_httpd = nullptr;
 /* ---------------------------------------------------------------- */
 
 std::string DeviceIp() {
-    wifi_sta_ip_info_t info = {};
-    if (esp_wifi_sta_get_ip_info(&info) == ESP_OK && info.ip.addr != 0) {
+    // ESP-IDF 6.1 移除了 esp_wifi_sta_get_ip_info()，改走 esp_netif 接口。
+    esp_netif_t* netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    esp_netif_ip_info_t info = {};
+    if (netif != nullptr && esp_netif_get_ip_info(netif, &info) == ESP_OK &&
+        info.ip.addr != 0) {
         char buf[24];
         snprintf(buf, sizeof(buf), IPSTR, IP2STR(&info.ip));
         return std::string(buf);

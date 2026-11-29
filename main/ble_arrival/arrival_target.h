@@ -22,6 +22,8 @@
 #include <cstdint>
 #include <string>
 
+#include "ble_arrival_config.h"
+
 namespace ble_arrival {
 
 /** 绑定模式 */
