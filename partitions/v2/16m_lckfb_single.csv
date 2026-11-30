@@ -1,0 +1,19 @@
+# ESP-IDF Partition Table
+# 立创·实战派 ESP32-S3（16MB）专用：单 app 槽 + 原样保留 assets 分区
+#
+# 为什么单独一张表：
+#   英语单词学习（离线音频 +753 KB）与 BLE 门口迎宾（蓝牙栈 +约 400 KB）
+#   两个扩展应用叠加后，app 镜像 4,198,720 字节 > 双槽布局每槽上限 0x3f0000
+#   （4,128,768），差 69,952 字节放不下。
+#   合并变体改用单 app 槽 0x7E0000（8,257,536），余量 4 MB，以后再加功能也有地方。
+#   代价：没有第二个 OTA 槽（官方 OTA 本来就装不了自编变体，见项目 README 13.5）。
+#
+# assets 分区的偏移 0x800000 与大小 8M 与 partitions/v2/16m.csv 完全一致：
+#   里面是自定义唤醒词模型（豆包豆包）+ 中文字体，绝对不要重刷。
+#
+# Name,   Type, SubType, Offset,  Size, Flags
+nvs,      data, nvs,     0x9000,    0x4000,
+otadata,  data, ota,     0xd000,    0x2000,
+phy_init, data, phy,    0xf000,    0x1000,
+ota_0,    app,  ota_0,   0x20000,   0x7E0000,
+assets,   data, spiffs,  0x800000,  8M
