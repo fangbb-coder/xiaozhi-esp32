@@ -242,6 +242,30 @@ python scripts/build.py lckfb/szpi-esp32s3 --name lichuang-dev-ble
 
 > 注意板型参数是**相对路径** `lckfb/szpi-esp32s3`，不是 `lckfb-lichuang-dev`（后者是旧写法）。
 
+### 7.1 合并变体（英语学习 + 迎宾）的分区表与烧录
+
+合并变体 `lichuang-dev-english-ble` 的 app 镜像 4,198,720 字节，超过双 OTA 槽每槽上限 `0x3f0000`（4,128,768）。所以它用了一张单独的分区表 `partitions/v2/16m_lckfb_single.csv`：
+
+```
+nvs,      data, nvs,     0x9000,    0x4000,
+otadata,  data, ota,     0xd000,    0x2000,
+phy_init, data, phy,    0xf000,    0x1000,
+ota_0,    app,  ota_0,   0x20000,   0x7E0000,
+assets,   data, spiffs,  0x800000,  8M
+```
+
+- **assets 分区的偏移和大小一字不改**：里面是自定义唤醒词（豆包豆包）模型 + 中文字体，搬动就得重刷，唤醒词会丢。
+- 代价：没有第二个 OTA 槽（官方 OTA 本来就装不了自编变体）。
+
+烧录要三步一起做，少一步开机就要打回原形：
+
+```powershell
+.\scripts\flash-app-only.ps1 -Port COM8 -Layout single `
+    -BinPath .\firmware\xiaozhi-english-ble-app.bin `
+    -PartitionTableBin .\firmware\partition-table-single.bin
+```
+
+脚本已经把这三步包好：写 app 到 `0x20000`、写分区表到 `0x8000`、清掉 `otadata`（否则 bootloader 还按旧 otadata 去找已经不存在的 ota_1）。**nvs 和 assets 都不碰**，所以 Wi-Fi 配置、设备绑定、自定义唤醒词全部保留。
 GitHub Actions 已配好 `.github/workflows/ble-arrival.yml`：
 - `host-test` job：在普通 Linux runner 上编译并运行到达判定单元测试，并校验金标准向量可复现
 - `idf-build` job：用 `espressif/idf:release-v6.1` 容器编译固件，产出 artifact
