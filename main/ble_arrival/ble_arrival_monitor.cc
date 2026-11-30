@@ -22,6 +22,14 @@
 #include "sdkconfig.h"
 #include "settings.h"
 
+// IDF v6.1 中 legacy 扫描 API（esp_ble_gap_set_scan_params/start_scanning/stop_scanning）
+// 属于 BLE 4.2 特性，被 `#if (BLE_42_SCAN_EN == TRUE)` 包着，宏又来自 CONFIG_BT_BLE_42_SCAN_EN。
+// ESP32-S3 的 CONFIG_BT_BLE_42_FEATURES_SUPPORTED 默认是 n（4.2 与 5.0 互斥），只开 CONFIG_BT_BLUEDROID_ENABLED
+// 会在链接阶段报 undefined reference。这里提前拦住，免得对着链接错误猜。
+#if !defined(CONFIG_BT_BLE_42_SCAN_EN)
+#error "BLE 迎宾需要 CONFIG_BT_BLE_42_FEATURES_SUPPORTED=y（并把 CONFIG_BT_BLE_50_FEATURES_SUPPORTED 设为 n）"
+#endif
+
 namespace ble_arrival {
 
 static const char* TAG = "BleArrival";

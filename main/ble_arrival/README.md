@@ -222,6 +222,12 @@ ESP32-S3 只有一颗 2.4GHz 射频，Wi-Fi 与 BLE 分时复用。官方兼容�
 6. **`bt` 组件本来就在 `main` 的 PRIV_REQUIRES 里**，但 `CONFIG_BT_ENABLED` 默认是 n，所以不额外开配置的话链接进去的只是一个空壳。
 7. **ESP32-S3 / C3 的控制器没有 BR/EDR 模式选项**（Kconfig 里只 source 了 esp32c3 那份），所以 `BT_BLE_ENABLED` 默认就是 y，不用手动设。
 8. **中文播报文字要能显示出来**，依赖字体包 `font_noto_sans_common_*.bin`（与语言无关，common 字符集），zh-CN 设备本来就在用它显示中文，所以没问题。
+9. **ESP32-S3 默认只开 BLE 5.0，legacy 扫描 API 会被编译掉**。IDF v6.1 里 `esp_ble_gap_set_scan_params()` / `esp_ble_gap_start_scanning()` / `esp_ble_gap_stop_scanning()` 全部包在 `#if (BLE_42_SCAN_EN == TRUE)` 里，而 `BLE_42_SCAN_EN` 来自 `CONFIG_BT_BLE_42_SCAN_EN`（依赖 `CONFIG_BT_BLE_42_FEATURES_SUPPORTED`）。ESP32-S3 的 `CONFIG_BT_BLE_42_FEATURES_SUPPORTED` 默认是 **n**（只有 ESP32 默认 y），`CONFIG_BT_BLE_50_FEATURES_SUPPORTED` 默认是 **y**，两者互斥。结果就是只写 `CONFIG_BT_ENABLED=y` + `CONFIG_BT_BLUEDROID_ENABLED=y` + `CONFIG_BT_CONTROLLER_ENABLED=y` 时，链接阶段会报 `undefined reference to esp_ble_gap_start_scanning` 等三个符号。**修法**：板级 `config.json` 的 `sdkconfig_append` 里补上
+   ```json
+   "CONFIG_BT_BLE_42_FEATURES_SUPPORTED=y",
+   "CONFIG_BT_BLE_50_FEATURES_SUPPORTED=n"
+   ```
+   （上游 xiaozhi 对 BluFi 的 `_AUTO_SELECT_RULES` 用的也是这组。）EW-BCN05L 是 legacy iBeacon 广播，用 4.2 legacy 扫描正合适；顺带还省下 5.0 扩展广播/周期广播那份 flash 和 SRAM。
 
 ---
 
