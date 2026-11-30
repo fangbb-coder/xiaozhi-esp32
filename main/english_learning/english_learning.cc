@@ -24,6 +24,7 @@ const char* TAG __attribute__((unused)) = "EnglishLearning";
 constexpr const char* kKindWord = "en";
 constexpr const char* kKindSpell = "en_spell";
 constexpr const char* kKindSyllable = "en_syll";
+constexpr const char* kKindSlow = "en_slow";
 constexpr const char* kKindZh = "zh";
 /** 提示语资源名 */
 constexpr const char* kPromptStart = "prompt_start.ogg";
@@ -98,6 +99,8 @@ std::string EnglishLearning::AssetName(int unit, int index, const char* kind) co
         snprintf(buffer, sizeof(buffer), "en_u%d_w%02d_spell.ogg", unit, index + 1);
     } else if (strcmp(kind, kKindSyllable) == 0) {
         snprintf(buffer, sizeof(buffer), "en_u%d_w%02d_syll.ogg", unit, index + 1);
+    } else if (strcmp(kind, kKindSlow) == 0) {
+        snprintf(buffer, sizeof(buffer), "en_u%d_w%02d_slow.ogg", unit, index + 1);
     } else {
         snprintf(buffer, sizeof(buffer), "%s_u%d_w%02d.ogg", kind, unit, index + 1);
     }
@@ -266,6 +269,15 @@ std::vector<std::string> EnglishLearning::BuildWordSequence(const WordEntry& wor
     items.push_back(AssetName(unit_, index_, kKindSpell));
     if (word.syllable != nullptr && word.syllable[0] != '\0') {
         items.push_back(AssetName(unit_, index_, kKindSyllable));
+    } else {
+        // 单音节词没有音节段可拆，改用「整词慢速」段，四个词的播放结构保持一致。
+        // 资源不存在时跳过：播放队列靠 OnPlaybackFinished 回调一步步推进，
+        // 缺一段就会卡在那里不往下走。
+        std::string slow = AssetName(unit_, index_, kKindSlow);
+        EnglishAudio audio;
+        if (GetEnglishAudio(slow, &audio)) {
+            items.push_back(slow);
+        }
     }
     items.push_back(AssetName(unit_, index_, kKindZh));
     return items;
