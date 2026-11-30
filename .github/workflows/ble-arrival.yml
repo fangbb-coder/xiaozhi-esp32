@@ -81,8 +81,11 @@ jobs:
             --mac B0:FE:E5:F5:C5:2E
 
   idf-build:
-    name: Build lichuang-dev-ble
+    name: Build ${{ matrix.variant }}
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        variant: [lichuang-dev-ble, lichuang-dev-english-ble]
     container:
       image: espressif/idf:release-v6.1
     steps:
@@ -94,11 +97,11 @@ jobs:
         run: |
           set -euo pipefail
           source "$IDF_PATH/export.sh"
-          python scripts/build.py lckfb/szpi-esp32s3 --name lichuang-dev-ble
+          python scripts/build.py lckfb/szpi-esp32s3 --name ${{ matrix.variant }}
 
       - name: Upload firmware
         uses: actions/upload-artifact@v7
         with:
-          name: xiaozhi_lckfb_lichuang-dev-ble_${{ github.sha }}
+          name: xiaozhi_lckfb_${{ matrix.variant }}_${{ github.sha }}
           path: build/merged-binary.bin
           if-no-files-found: error
