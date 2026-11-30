@@ -77,9 +77,18 @@ static void ble_arrival_gap_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb
     if (rst.rssi == 0) {
         return;  // RSSI 不可用（BLE 规范里 0 表示未知）
     }
+    /* IDF 把广播数据和扫描响应数据连续放在同一个 ble_adv 缓冲区里：
+     * 前 adv_data_len 字节是广播数据，后 scan_rsp_len 字节是扫描响应。
+     * iBeacon 的厂商数据可能落在任意一段（信标自己决定），所以两段都要扫。 */
     uint8_t adv_len = rst.adv_data_len;
-    if (adv_len > ESP_BLE_ADV_DATA_LEN_MAX) {
-        adv_len = ESP_BLE_ADV_DATA_LEN_MAX;
+    if (rst.scan_rsp_len > 0) {
+        uint32_t total = static_cast<uint32_t>(adv_len) + rst.scan_rsp_len;
+        if (total <= ESP_BLE_ADV_DATA_LEN_MAX + ESP_BLE_SCAN_RSP_DATA_LEN_MAX) {
+            adv_len = static_cast<uint8_t>(total);
+        }
+    }
+    if (adv_len > ESP_BLE_ADV_DATA_LEN_MAX + ESP_BLE_SCAN_RSP_DATA_LEN_MAX) {
+        adv_len = ESP_BLE_ADV_DATA_LEN_MAX + ESP_BLE_SCAN_RSP_DATA_LEN_MAX;
     }
     ArrivalMonitor::GetInstance().OnScanResult(rst.bda, rst.rssi, rst.ble_adv, adv_len);
 }

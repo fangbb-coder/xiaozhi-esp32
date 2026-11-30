@@ -122,3 +122,51 @@ python3 test/ble_arrival/tools/make_synthetic_walk.py
 4. 状态机分支顺序、冷却期判定、stale 超时判定完全一致
 
 Python 侧用 `math.trunc` / `int()` 对齐 C 的向零截断（**注意**：Python 的 `//` 是向下取整，负数上会和 C 不一致）。
+
+---
+
+## 7. 信标目标（arrival_target.cc）的主机侧测试
+
+`arrival_target.cc` 依赖 ESP-IDF 的 `settings.h` / `esp_log.h`，本目录用 `stubs/` 下的
+两个桩件（内存版 NVS + 日志转发）替掉它，于是这部分逻辑也能在主机上跑。
+
+| 文件 | 说明 |
+|---|---|
+| `arrival_target_test.cc` | 绑定串解析 / 序列化往返 / iBeacon 帧解析 / 匹配 / NVS 往返 |
+| `stubs/esp_log.h` | `esp_log.h` 桩件：日志转发到 stderr |
+| `stubs/settings.h` | `settings.h` 桩件：进程内 map 模拟 NVS |
+
+~~~bash
+g++ -std=c++17 -Wall -Wextra -Werror -O2 \
+    -I test/ble_arrival/stubs -I main/ble_arrival \
+    test/ble_arrival/arrival_target_test.cc \
+    main/ble_arrival/arrival_target.cc \
+    -o /tmp/arrival_target_test
+/tmp/arrival_target_test
+~~~
+
+期望输出：
+
+~~~
+== arrival_target 单元测试 ==
+- 从实测帧解析 iBeacon
+...
+断言 78 条，失败 0 条
+~~~
+
+测试用的是 2026-11-30 实测的 EW-BCN05L 广播帧（MAC `D9:4B:54:01:1C:01`、
+广播名 `LJ01536`），夹具直接写死在测试文件里。
+
+这个测试盯住三个曾经把迎宾功能彻底废掉的 bug：
+
+1. **iBeacon 的 major/minor 是大端**。按小端读，实测值 `20000:933` 会变成
+   `8270:42243`，绑定永远匹配不上 —— 现象是「信标就在门口，固件完全不理」。
+2. **`Serialize()` 的输出必须能被 `Parse()` 读回来**。绑定写进 NVS，重启读不回来
+   = 绑定凭空消失（旧实现里 `mac:` / `ibeacon:` 前缀会让解析直接失败）。
+3. **AD 长度必须够 26 字节**，否则 major/minor 是越界读出来的垃圾。
+
+另外还钉住了两个边界：裸 UUID 绑定不得被序列化成 `:0:0`（否则变成「只认 major=0 的
+信标」），以及厂商数据落在扫描响应段时也要能解析出来（IDF 把 adv 段和 scan rsp 段
+连续放在同一个 `ble_adv` 缓冲区里）。
+
+> 用旧代码（修复前的 `arrival_target.cc`）跑同一个测试，会有大批断言失败。

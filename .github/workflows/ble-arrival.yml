@@ -53,6 +53,16 @@ jobs:
             -o /tmp/arrival_test
           /tmp/arrival_test
 
+      - name: Compile and run arrival target test
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -Wall -Wextra -Werror -O2 \
+            -I test/ble_arrival/stubs -I main/ble_arrival \
+            test/ble_arrival/arrival_target_test.cc \
+            main/ble_arrival/arrival_target.cc \
+            -o /tmp/arrival_target_test
+          /tmp/arrival_target_test
+
       - name: Verify golden vectors are reproducible
         run: |
           set -euo pipefail

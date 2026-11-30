@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 #include "esp_log.h"
 #include "settings.h"
@@ -36,12 +37,20 @@ std::string Trim(const std::string& s) {
     return s.substr(b, e - b);
 }
 
-std::string Upper(const std::string& s) {
-    std::string out = s;
-    for (auto& c : out) {
-        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+/** 去掉大小写无关的前缀（例如 "mac:" / "ibeacon:"），成功返回 true */
+bool StripPrefix(const std::string& s, const char* prefix, std::string* out) {
+    size_t n = strlen(prefix);
+    if (s.size() <= n) {
+        return false;
     }
-    return out;
+    for (size_t i = 0; i < n; i++) {
+        if (std::tolower(static_cast<unsigned char>(s[i])) !=
+            std::tolower(static_cast<unsigned char>(prefix[i]))) {
+            return false;
+        }
+    }
+    *out = Trim(s.substr(n));
+    return true;
 }
 
 /** 解析 "AA:BB:CC:DD:EE:FF" 或 "AABBCCDDEEFF" */
@@ -179,10 +188,21 @@ std::string BeaconTarget::Serialize() const {
         case TargetMode::kMac:
             return "mac:" + FormatMac(mac);
         case TargetMode::kIBeacon: {
-            char buf[64];
-            snprintf(buf, sizeof(buf), "ibeacon:%s:%u:%u", FormatUuid(uuid).c_str(),
-                     major_valid ? (unsigned)major : 0u, minor_valid ? (unsigned)minor : 0u);
-            return std::string(buf);
+            std::string s = "ibeacon:" + FormatUuid(uuid);
+            /* major/minor 没被限定时**绝不能**写成 ":0:0"：
+             * 读回来会变成 major_valid=true、major=0，于是只在 major 恰好等于 0 的
+             * 信标上才匹配得上 —— 绑定一个裸 UUID 反而永远不触发。
+             * 只写实际限定过的字段，Parse 才能 1:1 还原语义。 */
+            if (major_valid) {
+                s += ":" + std::to_string(major);
+            }
+            if (minor_valid) {
+                if (!major_valid) {
+                    s += ":0";
+                }
+                s += ":" + std::to_string(minor);
+            }
+            return s;
         }
         default:
             return "";
@@ -199,59 +219,91 @@ bool BeaconTarget::Parse(const std::string& text, BeaconTarget* out, std::string
         return false;
     }
 
+    // Serialize() 写进 NVS 的串带 "mac:" / "ibeacon:" 前缀，读回来必须还能认出来，
+    // 否则重启后绑定直接丢失（表现为 Web 上绑好了，重启又变成未绑定）。
+    std::string body = input;
+    std::string stripped;
+    if (StripPrefix(body, "ibeacon:", &stripped)) {
+        body = stripped;
+    } else if (StripPrefix(body, "mac:", &stripped)) {
+        body = stripped;
+    }
+
     BeaconTarget result;
 
-    // 拆出可能的 major/minor 后缀
-    std::string body = input;
-    std::string major_text;
-    std::string minor_text;
-    size_t colon = body.rfind(':');
-    if (colon != std::string::npos) {
-        std::string tail = body.substr(colon + 1);
-        std::string head = body.substr(0, colon);
-        // 只有当 tail 看起来像数字时才当作 major/minor
-        bool numeric = !tail.empty();
-        for (char c : tail) {
-            if (!std::isdigit(static_cast<unsigned char>(c)) && c != 'x' && c != 'X') {
-                numeric = false;
-                break;
-            }
+    // 先按 MAC 判定：去掉分隔符后正好 12 个十六进制字符。
+    // 必须在拆 major/minor 之前做 —— MAC 末段也可能全是数字（如 D9:4B:54:01:1C:01），
+    // 先按冒号拆后缀会把 MAC 拆坏。
+    std::string digits;
+    bool mac_shape = true;
+    for (char c : body) {
+        if (c == ':' || c == '-' || c == '.') {
+            continue;
         }
-        if (numeric && head.find(':') != std::string::npos) {
-            // "UUID:major:minor" 或 "AA:BB:CC:DD:EE:FF:xxx"（后者会被 MAC 解析拒绝）
-            size_t colon2 = head.rfind(':');
-            minor_text = tail;
-            major_text = head.substr(colon2 + 1);
-            body = head.substr(0, colon2);
+        if (HexVal(c) < 0) {
+            mac_shape = false;
+            break;
+        }
+        digits.push_back(c);
+    }
+    if (mac_shape && digits.size() == 12) {
+        uint8_t mac[6] = {0};
+        if (ParseMac(body, mac)) {
+            result.mode = TargetMode::kMac;
+            memcpy(result.mac, mac, 6);
+            *out = result;
+            return true;
         }
     }
 
-    uint8_t mac[6] = {0};
-    if (ParseMac(body, mac)) {
-        result.mode = TargetMode::kMac;
-        memcpy(result.mac, mac, 6);
-        *out = result;
-        return true;
+    // 再按 iBeacon 解析：UUID / UUID:major / UUID:major:minor（按冒号分段）。
+    std::vector<std::string> parts;
+    {
+        std::string current;
+        for (char c : body) {
+            if (c == ':') {
+                parts.push_back(current);
+                current.clear();
+                continue;
+            }
+            current.push_back(c);
+        }
+        parts.push_back(current);
+    }
+    if (parts.size() > 3) {
+        if (error) {
+            *error = "无法识别的格式。支持 AA:BB:CC:DD:EE:FF 或 UUID[:major:minor]";
+        }
+        return false;
     }
 
     uint8_t uuid[16] = {0};
-    if (ParseUuid(body, uuid)) {
-        result.mode = TargetMode::kIBeacon;
-        memcpy(result.uuid, uuid, 16);
-        if (!major_text.empty() && ParseU16(major_text, &result.major)) {
-            result.major_valid = true;
+    if (!ParseUuid(parts[0], uuid)) {
+        if (error) {
+            *error = "无法识别的格式。支持 AA:BB:CC:DD:EE:FF 或 UUID[:major:minor]";
         }
-        if (!minor_text.empty() && ParseU16(minor_text, &result.minor)) {
-            result.minor_valid = true;
+        return false;
+    }
+    result.mode = TargetMode::kIBeacon;
+    memcpy(result.uuid, uuid, 16);
+
+    if (parts.size() >= 2 && !parts[1].empty()) {
+        if (!ParseU16(parts[1], &result.major)) {
+            if (error) *error = "major 不是合法的数字";
+            return false;
         }
-        *out = result;
-        return true;
+        result.major_valid = true;
+    }
+    if (parts.size() == 3 && !parts[2].empty()) {
+        if (!ParseU16(parts[2], &result.minor)) {
+            if (error) *error = "minor 不是合法的数字";
+            return false;
+        }
+        result.minor_valid = true;
     }
 
-    if (error) {
-        *error = "无法识别的格式。支持 AA:BB:CC:DD:EE:FF 或 UUID[:major:minor]";
-    }
-    return false;
+    *out = result;
+    return true;
 }
 
 bool BeaconTarget::Load(BeaconTarget* out) {
@@ -313,7 +365,10 @@ bool ParseIBeaconFromAdv(const uint8_t* adv, size_t adv_len, uint8_t uuid[16], u
             break;
         }
         uint8_t type = adv[offset + 1];
-        if (type == 0xFF && len >= 25) {
+        // 厂商自定义数据(0xFF) 承载 iBeacon 时，AD 长度是 26：
+        //   1(type) + 2(company) + 2(02 15) + 16(uuid) + 2(major) + 2(minor) + 1(tx)
+        // 少一字节就读不到完整的 major/minor。
+        if (type == 0xFF && len >= 26) {
             const uint8_t* payload = adv + offset + 2;
             uint16_t company = static_cast<uint16_t>(payload[0] | (payload[1] << 8));
             if (company == 0x004C && payload[2] == 0x02 && payload[3] == 0x15) {
@@ -321,10 +376,12 @@ bool ParseIBeaconFromAdv(const uint8_t* adv, size_t adv_len, uint8_t uuid[16], u
                     memcpy(uuid, payload + 4, 16);
                 }
                 if (major != nullptr) {
-                    *major = static_cast<uint16_t>(payload[20] | (payload[21] << 8));
+                    // iBeacon 规范规定 major/minor 用大端（网络字节序）。
+                    // 按小端读会把 20000:933 读成 8270:42243，绑定永远匹配不上。
+                    *major = static_cast<uint16_t>((payload[20] << 8) | payload[21]);
                 }
                 if (minor != nullptr) {
-                    *minor = static_cast<uint16_t>(payload[22] | (payload[23] << 8));
+                    *minor = static_cast<uint16_t>((payload[22] << 8) | payload[23]);
                 }
                 return true;
             }
